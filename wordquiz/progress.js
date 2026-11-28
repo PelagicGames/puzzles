@@ -2,9 +2,10 @@
 
 /**
  * Solved-puzzle storage and random puzzle selection shared by the menu and puzzle
- * pages. Saves solved puzzle IDs as a JSON string array in localStorage. Storage
+ * pages. Reads legacy solved IDs and saves coins, new solves and purchased hints
+ * together in a wallet record. Storage
  * is probed once on load: when the browser blocks it (or a write fails), reads see
- * no saved IDs, solves are kept in memory for the current page only and
+ * no saved IDs, wallet updates are kept in memory for the current page only and
  * createStorageNotice() supplies a "Not saved" indicator for progress displays.
  * Malformed stored data still throws rather than silently discarding progress.
  * Publishes WordQuizProgress in browsers and exports it under Node for tests.
@@ -13,10 +14,11 @@
 (() => {
   const root = typeof window !== "undefined" ? window : globalThis;
   const storageKey = "wordquiz.solvedPuzzleIds";
-  const storageNoticeText = "Progress is not being saved: local browser storage must be enabled to track progress.";
+  const walletKey = "wordquiz.wallet";
+  const storageNoticeText = "Progress and coins are not being saved: local browser storage must be enabled to track progress.";
   const storageAvailable = probeStorage();
-  // Solves that could not be written; forgotten when the page unloads.
-  const unsavedIds = [];
+  // A wallet transaction that could not be written; forgotten on page unload.
+  let unsavedWallet = null;
   let noticeCount = 0;
 
   /**
@@ -36,7 +38,7 @@
   }
 
   /**
-   * @returns {string[]} Freshly read solved IDs plus unsaved ones from this page,
+   * @returns {string[]} Legacy solved IDs plus completed IDs from the wallet,
    * or an empty array when absent. Throws for malformed stored data.
    */
   function solvedIds() {
@@ -45,7 +47,67 @@
     if (!Array.isArray(parsed) || parsed.some((id) => typeof id !== "string")) {
       throw new Error(`Invalid Word Quiz progress data in "${storageKey}".`);
     }
-    return [...parsed, ...unsavedIds.filter((id) => !parsed.includes(id))];
+    return [...new Set([...parsed, ...wallet().completed])];
+  }
+
+  function wallet() {
+    if (unsavedWallet) return unsavedWallet;
+    const stored = storageAvailable ? root.localStorage.getItem(walletKey) : null;
+    const data = stored === null ? { coins: 0, completed: [], hints: {} } : JSON.parse(stored);
+    const indices = (list) => Array.isArray(list) && list.every((index) => Number.isSafeInteger(index) && index >= 0);
+    if (!data || !Number.isSafeInteger(data.coins) || data.coins < 0
+      || !Array.isArray(data.completed) || data.completed.some((id) => typeof id !== "string")
+      || !data.hints || typeof data.hints !== "object" || Array.isArray(data.hints)
+      || Object.values(data.hints).some((hint) => !hint || !indices(hint.removed)
+        || !Array.isArray(hint.fixed) || !indices(hint.fixed.filter((index) => index !== null)))) {
+      throw new Error(`Invalid Word Quiz wallet data in "${walletKey}".`);
+    }
+    return data;
+  }
+
+  function saveWallet(data) {
+    if (storageAvailable && !unsavedWallet) {
+      try {
+        root.localStorage.setItem(walletKey, JSON.stringify(data));
+        return true;
+      } catch {
+        // Keep the whole transaction page-only if storage becomes unavailable.
+      }
+    }
+    unsavedWallet = data;
+    return false;
+  }
+
+  function coinReward(length, minimum) {
+    if (!Number.isInteger(length) || !Number.isInteger(minimum) || minimum < 1 || length < minimum) {
+      throw new Error("Invalid Word Quiz word length.");
+    }
+    return Math.floor((Math.sqrt(8 * (length - minimum + 1) + 1) - 1) / 2);
+  }
+
+  function coins() {
+    return wallet().coins;
+  }
+
+  function purchasedHints(id, tileCount, length) {
+    const data = wallet().hints;
+    const hint = Object.hasOwn(data, id) ? data[id] : { removed: [], fixed: Array(length).fill(null) };
+    const fixedTiles = hint.fixed.filter((index) => index !== null);
+    if (hint.fixed.length !== length || [...hint.removed, ...fixedTiles].some((index) => index >= tileCount)
+      || new Set([...hint.removed, ...fixedTiles]).size !== hint.removed.length + fixedTiles.length) {
+      throw new Error("Invalid saved Word Quiz hints.");
+    }
+    return { removed: [...hint.removed], fixed: [...hint.fixed] };
+  }
+
+  function buyHint(id, cost, hint) {
+    if (!Number.isSafeInteger(cost) || cost <= 0) throw new Error("Invalid Word Quiz hint cost.");
+    const data = wallet();
+    if (data.coins < cost) throw new Error("Not enough coins for this hint.");
+    return saveWallet({
+      ...data, coins: data.coins - cost,
+      hints: { ...data.hints, [id]: { removed: [...hint.removed], fixed: [...hint.fixed] } }
+    });
   }
 
   /**
@@ -57,25 +119,18 @@
   }
 
   /**
-   * Append the ID only if not already recorded; when storage is unavailable or
-   * the write fails, remember it for this page only.
+   * Record the first solve and its reward atomically, with a page-only fallback.
    * @param {string} id - Puzzle ID just solved.
+   * @param {number} [reward] - Coins awarded for a first completion.
    * @returns {boolean} Whether the solve is held in persistent storage.
    */
-  function markSolved(id) {
+  function markSolved(id, reward = 0) {
+    if (!Number.isSafeInteger(reward) || reward < 0) throw new Error("Invalid Word Quiz coin reward.");
     const solved = solvedIds();
-    if (solved.includes(id)) return !unsavedIds.includes(id);
-    solved.push(id);
-    if (storageAvailable) {
-      try {
-        root.localStorage.setItem(storageKey, JSON.stringify(solved));
-        return true;
-      } catch {
-        // Quota or permission failures fall through to page-only memory.
-      }
-    }
-    unsavedIds.push(id);
-    return false;
+    if (solved.includes(id)) return storageAvailable && !unsavedWallet;
+    const data = wallet();
+    if (!Number.isSafeInteger(data.coins + reward)) throw new Error("Word Quiz coin balance is too large.");
+    return saveWallet({ ...data, coins: data.coins + reward, completed: [...data.completed, id] });
   }
 
   /**
@@ -84,7 +139,7 @@
    * @returns {HTMLElement|null} New pill, or null when storage is available.
    */
   function createStorageNotice() {
-    if (storageAvailable) return null;
+    if (storageAvailable && !unsavedWallet) return null;
     noticeCount += 1;
     const notice = root.document.createElement("span");
     const icon = root.document.createElement("span");
@@ -133,15 +188,20 @@
   }
 
   root.WordQuizProgress = {
+    buyHint,
+    coinReward,
+    coins,
+    purchasedHints,
     createStorageNotice,
     isSolved,
     markSolved,
     randomUnsolved,
     solvedCount,
     solvedIds,
-    storageAvailable,
+    get storageAvailable() { return storageAvailable && !unsavedWallet; },
     storageKey,
-    storageNoticeText
+    storageNoticeText,
+    walletKey
   };
   if (typeof module !== "undefined") module.exports = root.WordQuizProgress;
 })();

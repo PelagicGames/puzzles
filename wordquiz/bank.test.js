@@ -11,6 +11,7 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const crypto = require("crypto");
 
 global.window = {};
 const source = fs.readFileSync(path.join(__dirname, "puzzle-bank.js"), "utf8");
@@ -25,7 +26,7 @@ assert.ok(bank.puzzles.length >= 1000, "the bank should hold a large set of puzz
 const ids = new Set();
 bank.puzzles.forEach((puzzle) => {
   const label = `puzzle ${puzzle.id}`;
-  assert.deepStrictEqual(Object.keys(puzzle).sort(), ["check", "clue", "id", "pos", "tiles"], `${label} has unexpected fields`);
+  assert.deepStrictEqual(Object.keys(puzzle).sort(), ["check", "clue", "hints", "id", "pos", "tiles"], `${label} has unexpected fields`);
   assert.match(puzzle.id, /^[0-9a-f]{10}$/, `${label} ID`);
   assert.ok(!ids.has(puzzle.id), `${label} is duplicated`);
   ids.add(puzzle.id);
@@ -34,6 +35,18 @@ bank.puzzles.forEach((puzzle) => {
   const answerLength = puzzle.tiles.length - bank.decoys;
   assert.ok(answerLength >= 4 && answerLength <= 20, `${label} answer length ${answerLength}`);
   assert.match(puzzle.check, /^[A-Za-z0-9+/]{22}==$/, `${label} check should be a 16-byte base64 digest`);
+  assert.strictEqual(puzzle.hints.length, answerLength, `${label} needs one hash per space`);
+  const hintLetters = puzzle.hints.map((hash, position) => {
+    assert.match(hash, /^[A-Za-z0-9+/]{22}==$/, `${label} hint hash`);
+    const matches = [...new Set(puzzle.tiles)].filter((letter) => crypto.createHash("sha256")
+      .update(`wordquiz:hint:${puzzle.id}:${position}:${letter}`).digest().subarray(0, 16).toString("base64") === hash);
+    assert.strictEqual(matches.length, 1, `${label} hint must match exactly one letter`);
+    return matches[0];
+  });
+  [...new Set(hintLetters)].forEach((letter) => {
+    assert.ok(hintLetters.filter((value) => value === letter).length <= [...puzzle.tiles].filter((value) => value === letter).length,
+      `${label} hints must be spellable with its tiles`);
+  });
   assert.ok(puzzle.clue.trim().length >= 10, `${label} clue is too short`);
   // Braces only ever appear as the {} blank marker.
   assert.ok(!/[{}]/.test(puzzle.clue.replace(/\{\}/g, "")), `${label} clue has a stray brace`);

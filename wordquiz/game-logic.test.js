@@ -43,13 +43,14 @@ global.window = {
     }
   }
 };
-["word-check.js", "progress.js", "share.js"].forEach((file) => {
+["word-check.js", "progress.js", "share.js", "hints.js"].forEach((file) => {
   vm.runInThisContext(fs.readFileSync(path.join(__dirname, file), "utf8"), { filename: file });
 });
 
 const check = window.WordQuizCheck;
 const progress = window.WordQuizProgress;
 const share = window.WordQuizShare;
+const hints = window.WordQuizHints;
 
 /**
  * @param {string} id - Puzzle ID.
@@ -104,6 +105,7 @@ function testProgress() {
   values.set(progress.storageKey, "{\"not\":\"a list\"}");
   assert.throws(() => progress.solvedIds(), /Invalid Word Quiz progress data/);
   values.delete(progress.storageKey);
+  values.delete(progress.walletKey);
   assert.strictEqual(progress.storageAvailable, true);
   assert.strictEqual(progress.createStorageNotice(), null);
 }
@@ -148,11 +150,87 @@ function testUnavailableStorage() {
     }
   });
   assert.strictEqual(quota.storageAvailable, true);
-  assert.strictEqual(quota.markSolved("aaaaaaaaaa"), true);
+  assert.strictEqual(quota.markSolved("aaaaaaaaaa", 20), true);
   quotaFull = true;
-  assert.strictEqual(quota.markSolved("bbbbbbbbbb"), false);
+  assert.strictEqual(quota.markSolved("bbbbbbbbbb", 10), false);
   assert.strictEqual(quota.solvedCount(puzzles), 2);
-  assert.strictEqual(quotaValues.get(quota.storageKey), JSON.stringify(["aaaaaaaaaa"]));
+  assert.deepStrictEqual(JSON.parse(quotaValues.get(quota.walletKey)).completed, ["aaaaaaaaaa"]);
+  assert.strictEqual(quota.coins(), 30);
+  assert.strictEqual(quota.buyHint("bbbbbbbbbb", 5, { removed: [4], fixed: [null, null, null, null] }), false);
+  assert.strictEqual(quota.coins(), 25);
+  assert.strictEqual(quota.markSolved("bbbbbbbbbb", 10), false);
+  assert.strictEqual(quota.coins(), 25, "failed writes must not allow repeated rewards");
+  assert.strictEqual(JSON.parse(quotaValues.get(quota.walletKey)).coins, 20, "persistent wallet must not be partially updated");
+}
+
+function testCoins() {
+  const expected = [1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5];
+  expected.forEach((coins, index) => assert.strictEqual(progress.coinReward(index + 4, 4), coins));
+  assert.strictEqual(progress.coinReward(8, 6), 2);
+  assert.throws(() => progress.coinReward(3, 4), /Invalid/);
+  values.set(progress.storageKey, JSON.stringify(["old"]));
+  progress.markSolved("old", 9);
+  assert.strictEqual(progress.coins(), 0, "old solves receive no retrospective coins");
+  progress.markSolved("new", 20);
+  progress.markSolved("new", 20);
+  assert.strictEqual(progress.coins(), 20, "replays receive no additional coins");
+  assert.strictEqual(progress.buyHint("new", 10, { removed: [4], fixed: [0, null, null, null] }), true);
+  assert.strictEqual(progress.coins(), 10);
+  const reloaded = loadIsolatedProgress(window);
+  assert.strictEqual(reloaded.coins(), 10);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(reloaded.purchasedHints("new", 8, 4))),
+    { removed: [4], fixed: [0, null, null, null] });
+  assert.strictEqual(reloaded.isSolved("new"), true);
+  assert.throws(() => reloaded.buyHint("new", 50, { removed: [], fixed: [] }), /Not enough coins/);
+  assert.strictEqual(reloaded.coins(), 10);
+  values.set(progress.walletKey, '{"coins":-1,"completed":[],"hints":{}}');
+  assert.throws(() => progress.coins(), /Invalid Word Quiz wallet/);
+  values.clear();
+
+  const blocked = loadIsolatedProgress({});
+  blocked.markSolved("new", 20);
+  assert.strictEqual(blocked.buyHint("new", 5, { removed: [4], fixed: [null, null, null, null] }), false);
+  assert.strictEqual(blocked.coins(), 15);
+  assert.strictEqual(blocked.markSolved("new", 20), false);
+  assert.strictEqual(blocked.coins(), 15);
+}
+
+async function testHints() {
+  const id = "hint-test", answer = "BOOK", iterations = 1000;
+  const puzzle = { id, tiles: "BOOKBOXY", check: referenceDigest(id, answer, iterations),
+    hints: await Promise.all([...answer].map((letter, position) => check.hintDigest(id, position, letter))) };
+  assert.strictEqual(await hints.decode(puzzle, iterations), answer);
+  await assert.rejects(hints.decode({ ...puzzle, hints: ["invalid", ...puzzle.hints.slice(1)] }, iterations), /Invalid/);
+  await assert.rejects(hints.decode({ ...puzzle, check: referenceDigest(id, "BOOM", iterations) }, iterations), /do not match/);
+
+  const tiles = [...puzzle.tiles], empty = [null, null, null, null];
+  const removal = hints.plan("remove", answer, tiles, [0, 1, null, null], [], empty);
+  assert.strictEqual(removal.removed.length, 1);
+  assert.ok(!removal.slots.includes(removal.removed[0]), "removed tiles cannot remain in slots");
+  let next = { slots: [0, 1, 2, 3], removed: [], fixed: [0, 1, 2, 3] };
+  for (let i = 0; i < 4; i++) next = hints.plan("remove", answer, tiles, next.slots, next.removed, next.fixed);
+  assert.deepStrictEqual(next.slots, [0, 1, 2, 3], "removing repeated extras preserves fixed letters");
+  assert.strictEqual(hints.plan("remove", answer, tiles, next.slots, next.removed, next.fixed), null);
+
+  const place = (slots, fixed = empty, letters = tiles) => hints.plan("place", answer, letters, slots, [], fixed);
+  assert.strictEqual(place([0, null, 6, 7]).fixed[1], 1, "prefer an unplaced tile in an empty space");
+  assert.strictEqual(place([1, 3, 0, null], [null, null, null, null], [..."BOOK"]).fixed[3], 3,
+    "prefer a placed tile in an empty space over filling an occupied one");
+  assert.strictEqual(place([6, 1, 2, 3], [null, 1, 2, 3]).fixed[0], 0,
+    "replace an occupied space with an unplaced tile");
+  assert.deepStrictEqual(place([1, 0, 2, 3], [null, null, 2, 3], [..."BOOK"]).slots, [0, null, 2, 3],
+    "move a placed tile into an occupied space when necessary");
+  assert.strictEqual(place([0, 1, 2, 3], [null, 1, 2, 3], [..."BOOK"]).fixed[0], 0,
+    "confirm an already correct tile as a last resort");
+  assert.strictEqual(place([0, 1, 2, 3], [0, 1, 2, 3]), null);
+
+  const solved = hints.plan("solve", answer, tiles, [7, 1, 6, null], [4, 5], [null, 1, null, null]);
+  assert.strictEqual(solved.slots.map((tile) => tiles[tile]).join(""), answer);
+  assert.strictEqual(new Set(solved.slots).size, answer.length);
+  assert.deepStrictEqual(solved.fixed, solved.slots);
+  const onlyExtrasPlaced = hints.plan("remove", "ABCD", [..."ABCDX"], [4, null, null, null], [], empty);
+  assert.deepStrictEqual(onlyExtrasPlaced.slots, empty, "an excess tile already placed is removed too");
+  assert.deepStrictEqual(onlyExtrasPlaced.removed, [4]);
 }
 
 /**
@@ -183,9 +261,11 @@ function testShare() {
 }
 
 testAnswerCheck()
+  .then(testHints)
   .then(() => {
     testProgress();
     testUnavailableStorage();
+    testCoins();
     testShare();
     console.log("Word Quiz game logic tests passed.");
   })

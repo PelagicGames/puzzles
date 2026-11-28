@@ -49,6 +49,12 @@
     return (await answerDigest(puzzle.id, guess, iterations)) === puzzle.check;
   }
 
-  root.WordQuizCheck = { answerDigest, isCorrect };
+  async function hintDigest(id, position, letter) {
+    const bytes = new TextEncoder().encode(`wordquiz:hint:${id}:${position}:${letter.toUpperCase()}`);
+    const digest = await root.crypto.subtle.digest("SHA-256", bytes);
+    return toBase64(new Uint8Array(digest).slice(0, 16));
+  }
+
+  root.WordQuizCheck = { answerDigest, isCorrect, hintDigest };
   if (typeof module !== "undefined") module.exports = root.WordQuizCheck;
 })();

@@ -10,6 +10,8 @@
 (() => {
   const bank = window.WordQuizBank;
   const progress = window.WordQuizProgress;
+  const hints = window.WordQuizHints;
+  const minimumLength = Math.min(...bank.puzzles.map((puzzle) => puzzle.tiles.length - bank.decoys));
   const POS_NAMES = { n: "noun", v: "verb", a: "adjective" };
   const PRAISE = ["Brilliant!", "Spot on!", "Nailed it!", "Word perfect!", "Superb!", "Genius!", "Well played!"];
   const DRAG_THRESHOLD = 6;
@@ -36,7 +38,12 @@
     successTitle: document.getElementById("success-title"),
     tally: document.getElementById("solved-tally"),
     shareButton: document.getElementById("share-button"),
-    confetti: document.getElementById("confetti")
+    confetti: document.getElementById("confetti"),
+    coinCounter: document.getElementById("coin-counter"),
+    coinCount: document.getElementById("coin-count"),
+    hintDialog: document.getElementById("hint-dialog"),
+    hintBalance: document.getElementById("hint-balance"),
+    hintNote: document.getElementById("hint-note")
   };
 
   const state = {
@@ -50,7 +57,11 @@
     slots: [],
     attempts: 0,
     checking: false,
-    solved: false
+    solved: false,
+    hinting: false,
+    removed: [],
+    fixed: [],
+    hintAnswer: null
   };
 
   let share = null;
@@ -66,6 +77,60 @@
    */
   function updateTally() {
     elements.tally.textContent = `${progress.solvedCount(bank.puzzles)} / ${bank.puzzles.length} solved`;
+    updateCoins();
+  }
+
+  function updateCoins() {
+    const coins = progress.coins();
+    elements.coinCount.textContent = coins.toLocaleString();
+    elements.coinCounter.setAttribute("aria-label", `${coins} coins, open hints`);
+    elements.hintBalance.textContent = coins.toLocaleString();
+    elements.hintDialog.querySelectorAll("[data-hint]").forEach((button) => {
+      const kind = button.dataset.hint;
+      const exhausted = kind === "remove" ? state.removed.length >= bank.decoys
+        : kind === "place" ? state.fixed.every((tile) => tile !== null) : false;
+      button.disabled = !state.puzzle || !canMove() || exhausted || coins < hints.costs[kind];
+    });
+  }
+
+  async function buyHint(kind) {
+    if (!canMove()) return;
+    const cost = hints.costs[kind];
+    if (progress.coins() < cost) {
+      elements.hintNote.textContent = "Your balance is too low for this hint.";
+      return;
+    }
+    endDrag();
+    state.hinting = true;
+    updateCoins();
+    elements.hintNote.textContent = "Preparing your hint\u2026";
+    let purchased = false;
+    try {
+      if (!state.hintAnswer) state.hintAnswer = await hints.decode(state.puzzle, bank.iterations);
+      const next = hints.plan(kind, state.hintAnswer, state.tiles, state.slots, state.removed, state.fixed);
+      if (!next) {
+        elements.hintNote.textContent = "No more hints of this kind are available.";
+        return;
+      }
+      const saved = progress.buyHint(state.puzzle.id, cost, next);
+      purchased = true;
+      state.slots = next.slots;
+      state.removed = next.removed;
+      state.fixed = next.fixed;
+      elements.hintDialog.close();
+      setStatus(saved ? "Hint applied." : "Hint applied but not saved: enable local browser storage.", saved ? undefined : "error");
+      state.hinting = false;
+      afterChange();
+    } catch (error) {
+      console.error("Word Quiz hint failed.", error);
+      const message = purchased ? "The hint was purchased, but could not be displayed. Please reload."
+        : "Unable to apply this hint. Your balance has not changed.";
+      elements.hintNote.textContent = message;
+      setStatus(message, "error");
+    } finally {
+      state.hinting = false;
+      updateCoins();
+    }
   }
 
   /**
@@ -204,19 +269,22 @@
     });
     state.trayOrder.forEach((tileIndex, cellIndex) => {
       const cell = elements.tray.children[cellIndex];
-      if (state.slots.includes(tileIndex)) cell.replaceChildren();
+      if (state.slots.includes(tileIndex) || state.removed.includes(tileIndex)) cell.replaceChildren();
       else cell.replaceChildren(tileElement(tileIndex));
     });
     state.tiles.forEach((letter, index) => {
       const tile = tileElement(index);
       const slotIndex = state.slots.indexOf(index);
-      if (state.solved) tile.setAttribute("aria-label", letter);
+      const fixed = state.fixed.includes(index);
+      tile.classList.toggle("is-fixed", fixed);
+      if (fixed && !state.solved) tile.setAttribute("aria-label", `${letter} in space ${slotIndex + 1}, fixed by a hint`);
+      else if (state.solved) tile.setAttribute("aria-label", letter);
       else {
         tile.setAttribute("aria-label", slotIndex < 0
           ? `${letter}, place in the next space`
           : `${letter} in space ${slotIndex + 1}, return to tray`);
       }
-      tile.disabled = state.solved;
+      tile.disabled = state.solved || fixed || state.removed.includes(index);
     });
     if (!animate) return;
     // FLIP: offset each moved tile back to where it was, then let CSS slide it home.
@@ -252,7 +320,7 @@
    * @returns {boolean} Whether tiles may currently be moved.
    */
   function canMove() {
-    return !state.solved && !state.checking;
+    return !state.solved && !state.checking && !state.hinting;
   }
 
   /**
@@ -269,6 +337,7 @@
    * @returns {void} Places it in the leftmost empty space, if any.
    */
   function placeInFirstEmpty(tileIndex) {
+    if (state.removed.includes(tileIndex) || state.fixed.includes(tileIndex)) return;
     const slotIndex = state.slots.indexOf(null);
     if (slotIndex < 0 || state.slots.includes(tileIndex)) return;
     state.slots[slotIndex] = tileIndex;
@@ -280,6 +349,7 @@
    * @returns {void} Returns it to its tray cell.
    */
   function returnToTray(tileIndex) {
+    if (state.fixed.includes(tileIndex)) return;
     const slotIndex = state.slots.indexOf(tileIndex);
     if (slotIndex < 0) return;
     state.slots[slotIndex] = null;
@@ -293,6 +363,7 @@
    * space, or goes back to the tray when the dragged tile came from the tray.
    */
   function dropOnSlot(tileIndex, slotIndex) {
+    if (state.fixed[slotIndex] !== null || state.fixed.includes(tileIndex) || state.removed.includes(tileIndex)) return;
     const from = state.slots.indexOf(tileIndex);
     if (from === slotIndex) return;
     const occupant = state.slots[slotIndex];
@@ -307,13 +378,19 @@
    */
   async function checkAnswer() {
     state.checking = true;
+    updateCoins();
     state.attempts += 1;
     const guess = state.slots.map((tileIndex) => state.tiles[tileIndex]).join("");
     let correct = false;
     try {
       correct = await window.WordQuizCheck.isCorrect(state.puzzle, guess, bank.iterations);
+    } catch (error) {
+      console.error("Word Quiz answer check failed.", error);
+      setStatus("Unable to check the answer. Please try again.", "error");
+      return;
     } finally {
       state.checking = false;
+      updateCoins();
     }
     if (correct) celebrate();
     else reject();
@@ -336,7 +413,8 @@
    */
   function celebrate() {
     state.solved = true;
-    const saved = progress.markSolved(state.puzzle.id);
+    const reward = progress.isSolved(state.puzzle.id) ? 0 : progress.coinReward(state.slots.length, minimumLength);
+    const saved = progress.markSolved(state.puzzle.id, reward);
     updateTally();
     render();
     elements.answerRow.classList.remove("is-wrong");
@@ -353,7 +431,8 @@
     const tally = saved
       ? `${progress.solvedCount(bank.puzzles)} of ${bank.puzzles.length} words solved.`
       : "Not saved: local browser storage must be enabled to track progress.";
-    setStatus(`Correct ${tries}! ${tally}`, "success");
+    const earned = reward ? ` +${reward} ${reward === 1 ? "coin" : "coins"}.` : "";
+    setStatus(`Correct ${tries}!${earned} ${tally}`, "success");
     launchConfetti();
     document.getElementById("next-button").focus({ preventScroll: true });
   }
@@ -404,6 +483,7 @@
    * @returns {void} Navigates to another random unsolved word, or the all-solved page.
    */
   function goToNext() {
+    if (state.checking || state.hinting) return;
     const next = progress.randomUnsolved(bank.puzzles, state.puzzle.id);
     if (!next && !state.solved && !progress.isSolved(state.puzzle.id)) {
       setStatus("This is the last word you have not solved yet!");
@@ -420,7 +500,7 @@
    */
   function onPointerDown(event) {
     const tile = event.target.closest(".tile");
-    if (!tile || !canMove() || event.button !== 0 || drag) return;
+    if (!tile || tile.disabled || !canMove() || event.button !== 0 || drag) return;
     drag = { tile, tileIndex: Number(tile.dataset.tile), pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, ghost: null, target: null };
     tile.setPointerCapture(event.pointerId);
   }
@@ -504,7 +584,7 @@
    */
   function onTileClick(event) {
     const tile = event.target.closest(".tile");
-    if (!tile || suppressClick || !canMove()) return;
+    if (!tile || tile.disabled || suppressClick || !canMove()) return;
     const tileIndex = Number(tile.dataset.tile);
     if (state.slots.includes(tileIndex)) returnToTray(tileIndex);
     else placeInFirstEmpty(tileIndex);
@@ -516,10 +596,10 @@
    */
   function onKeyDown(event) {
     if (event.ctrlKey || event.metaKey || event.altKey || !canMove()) return;
-    if (document.getElementById("share-dialog").open) return;
+    if (document.getElementById("share-dialog").open || elements.hintDialog.open) return;
     if (/^[a-z]$/i.test(event.key)) {
       const letter = event.key.toUpperCase();
-      const tileIndex = state.trayOrder.find((index) => state.tiles[index] === letter && !state.slots.includes(index));
+      const tileIndex = state.trayOrder.find((index) => state.tiles[index] === letter && !state.slots.includes(index) && !state.removed.includes(index));
       if (tileIndex === undefined) {
         setStatus(`There is no spare ${letter} tile.`, "error");
         return;
@@ -527,7 +607,7 @@
       event.preventDefault();
       placeInFirstEmpty(tileIndex);
     } else if (event.key === "Backspace") {
-      const filled = state.slots.map((tileIndex, slotIndex) => (tileIndex === null ? -1 : slotIndex)).filter((index) => index >= 0);
+      const filled = state.slots.map((tileIndex, slotIndex) => (tileIndex === null || state.fixed[slotIndex] !== null ? -1 : slotIndex)).filter((index) => index >= 0);
       if (!filled.length) return;
       event.preventDefault();
       returnToTray(state.slots[filled[filled.length - 1]]);
@@ -557,6 +637,11 @@
     state.tiles = puzzle.tiles.split("");
     state.trayOrder = state.tiles.map((_, index) => index);
     state.slots = Array(answerLength).fill(null);
+    const purchased = progress.purchasedHints(puzzle.id, state.tiles.length, answerLength);
+    state.removed = purchased.removed;
+    state.fixed = purchased.fixed;
+    state.slots = [...state.fixed];
+    elements.coinCounter.disabled = false;
     elements.clue.replaceChildren(...clueNodes(puzzle.clue));
     elements.pos.textContent = POS_NAMES[puzzle.pos] || "word";
     elements.length.textContent = `${answerLength} letters`;
@@ -568,6 +653,8 @@
     buildBoard();
     layoutBoard();
     render();
+    updateCoins();
+    if (state.slots.every((tile) => tile !== null)) checkAnswer();
   }
 
   /**
@@ -615,7 +702,7 @@
     document.getElementById("shuffle-button").addEventListener("click", shuffleTray);
     document.getElementById("clear-button").addEventListener("click", () => {
       if (!canMove()) return;
-      state.slots.fill(null);
+      state.slots = [...state.fixed];
       setStatus("");
       render();
     });
@@ -623,6 +710,15 @@
     document.getElementById("next-button").addEventListener("click", goToNext);
     elements.shareButton.addEventListener("click", openShare);
     document.getElementById("challenge-button").addEventListener("click", openShare);
+    elements.coinCounter.addEventListener("click", () => {
+      endDrag();
+      updateCoins();
+      elements.hintNote.textContent = state.solved ? "This word is already solved." : "Solve new words to earn more. Hints are saved for this puzzle.";
+      elements.hintDialog.showModal();
+    });
+    elements.hintDialog.querySelectorAll("[data-hint]").forEach((button) => {
+      button.addEventListener("click", () => buyHint(button.dataset.hint));
+    });
   }
 
   init();

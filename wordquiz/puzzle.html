@@ -13,12 +13,15 @@
   <meta property="og:title" content="Word Quiz: can you name this word?">
   <meta property="og:description" content="Read the definition, pick the right letter tiles and spell the missing word.">
   <link rel="icon" href="./assets/wordquiz.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261025b">
+  <link rel="stylesheet" href="./styles.css?v=20261128b">
 </head>
 <body class="page-puzzle">
   <header class="top-bar">
     <a class="back-link" href="./index.html">&#8592; Word Quiz</a>
-    <span class="solved-tally" id="solved-tally" aria-live="polite"></span>
+    <div class="header-progress">
+      <span class="solved-tally" id="solved-tally" aria-live="polite"></span>
+      <button type="button" class="button coin-counter" id="coin-counter" aria-haspopup="dialog" aria-controls="hint-dialog" disabled><img class="coin-icon" src="./assets/coin.svg" alt=""> <span id="coin-count" aria-live="polite">0</span></button>
+    </div>
   </header>
 
   <main class="play-area">
@@ -53,7 +56,7 @@
         <button type="button" class="button" id="share-button">Ask for help</button>
         <button type="button" class="button" id="skip-button" title="Try a different word">Another word</button>
       </div>
-      <p class="keyboard-hint">Click or drag tiles into the spaces, or type the letters. Backspace removes the last letter.</p>
+      <p class="keyboard-hint">Click or drag tiles into the spaces, or type the letters. Backspace removes the last unfixed letter. Tap your coins for hints.</p>
     </section>
 
     <!-- Shown when every word in the bank has been solved. -->
@@ -88,10 +91,25 @@
 
   <div class="confetti" id="confetti" aria-hidden="true"></div>
 
-  <script src="./puzzle-bank.js?v=20261025b"></script>
-  <script src="./word-check.js?v=20261025b"></script>
-  <script src="./progress.js?v=20261025b"></script>
+  <dialog id="hint-dialog" class="share-dialog" aria-labelledby="hint-heading">
+    <form method="dialog" class="share-close-form">
+      <button class="share-close" aria-label="Close">&times;</button>
+    </form>
+    <h2 id="hint-heading">Spend <img class="coin-icon" src="./assets/coin.svg" alt="coins"> on hints</h2>
+    <p>Balance: <strong id="hint-balance"></strong> <img class="coin-icon" src="./assets/coin.svg" alt="coins"></p>
+    <div class="hint-options">
+      <button type="button" class="button" data-hint="remove"><span class="hint-cost">5 <img class="coin-icon" src="./assets/coin.svg" alt="coins">:</span> <span>remove an extra tile</span></button>
+      <button type="button" class="button" data-hint="place"><span class="hint-cost">10 <img class="coin-icon" src="./assets/coin.svg" alt="coins">:</span> <span>place and fix a correct tile</span></button>
+      <button type="button" class="button" data-hint="solve"><span class="hint-cost">50 <img class="coin-icon" src="./assets/coin.svg" alt="coins">:</span> <span>solve the word</span></button>
+    </div>
+    <p class="share-note" id="hint-note" role="status" aria-live="polite"></p>
+  </dialog>
+
+  <script src="./puzzle-bank.js?v=20261128a"></script>
+  <script src="./word-check.js?v=20261128a"></script>
+  <script src="./hints.js?v=20261128a"></script>
+  <script src="./progress.js?v=20261128a"></script>
   <script src="./share.js?v=20261025b"></script>
-  <script src="./puzzle.js?v=20261025b"></script>
+  <script src="./puzzle.js?v=20261128b"></script>
 </body>
 </html>
