@@ -1,0 +1,88 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Pelagic Games -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12202c">
+  <title>Operatrix</title>
+  <meta name="description" content="Build mathematical machines. Arrange operators, preserve symbolic computation, and collapse constructions into reusable tiles.">
+  <link rel="icon" href="./assets/operatrix.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css?v=20261128e">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="../index.html">&#8592; All puzzles</a>
+    <span class="prototype">Prototype</span>
+  </header>
+  <main>
+    <div class="title-row">
+      <div><h1>Operatrix</h1><p class="tagline">Build a machine. Collapse an idea.</p></div>
+      <img src="./assets/operatrix.svg" width="64" height="64" alt="">
+    </div>
+    <div class="level-controls">
+      <label for="level">Level</label>
+      <select id="level"></select>
+      <button type="button" id="reset">Reset</button>
+      <button type="button" id="next">Next &#8594;</button>
+    </div>
+    <h2 id="level-title"></h2>
+    <p id="description"></p>
+    <ul id="goals" class="goals" aria-label="Level goals"></ul>
+    <div class="machine-controls">
+      <button type="button" id="pause">Pause</button>
+      <button type="button" id="step">Step</button>
+      <span id="clock">Tick 0</span>
+      <span id="completion" hidden>Level complete &#10003;</span>
+    </div>
+    <div class="board-scroll">
+      <div id="board" class="board" role="group" aria-label="Machine board"></div>
+    </div>
+    <p id="status" class="status" role="status" aria-live="polite">Select a tile, then an empty space.</p>
+    <div class="tools">
+      <section class="panel">
+        <h2 id="tray-heading">Available tiles</h2>
+        <div id="tray" class="tray" role="group" aria-labelledby="tray-heading"></div>
+        <div id="sandbox-value" hidden>
+          <label for="custom-value">Add an integer, fraction, or variable</label>
+          <div class="custom-value"><input id="custom-value" value="4" autocomplete="off"><button type="button" id="add-value">Add</button></div>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="inspector-heading">
+        <h2 id="inspector-heading">Selected tile</h2>
+        <p id="selection">Select a board tile to inspect its computation.</p>
+        <div id="inspector" hidden>
+          <p id="provenance" class="provenance"></p>
+          <div id="port-controls"></div>
+          <div class="edit-controls">
+            <button type="button" id="rotate">Rotate</button>
+            <button type="button" id="return">Return to tray</button>
+            <button type="button" id="fix" hidden>Fix tile</button>
+            <button type="button" id="lock" hidden>Lock space</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <details class="rules">
+      <summary>How the machine works</summary>
+      <ul>
+        <li>Select an available tile, then a space, or drag a tile onto the board. Drag a movable board tile anywhere outside the board to return it to the tray. Select a board tile to rotate it or change its ports.</li>
+        <li>Blue arrows point inward; orange arrows point outward. Numbers identify inputs and outputs only when there is more than one.</li>
+        <li>Operators run automatically. All inputs and all empty output spaces must be available before anything is consumed. Each tick reads the same starting board, so chains advance one stage per tick.</li>
+        <li>Tiles shrink into operators and grow out as results. Collapse and manual transfers are animated too. All involved tiles and spaces are unavailable until their animation finishes; unrelated parts of the board can still run. Reduced-motion preferences skip these animations.</li>
+        <li>Locks prohibit manual placement and removal, not machine activity. Fixed tiles cannot be moved or changed manually.</li>
+        <li>Generators produce the next term only when their output is free. Nullifiers have one input and no outputs: they consume a tile to free a space.</li>
+        <li>A collapser blocks an output until you press Collapse. It consumes the upstream construction and replaces itself with its result. Missing inputs become parameters; a generator anywhere in the computation makes the result a generator. Fixed tiles reject the whole collapse and flash red.</li>
+        <li>Computation survives consumption: intermediate tiles retain their symbolic expression and references to their producing machines. Collapse is symbolic, not a guess from sampled numbers.</li>
+        <li>Operator and generator goals preserve input order: 2 + a and a + 2 are different operators. Finite value goals still accept equivalent polynomial expressions.</li>
+        <li>Pause and Step help inspect a machine. Reset restores the level. Workbench has unlimited tiles and allows you to mark spaces locked and tiles fixed. This prototype does not save progress.</li>
+      </ul>
+    </details>
+  </main>
+  <script src="./math.js?v=20261128b"></script>
+  <script src="./engine.js?v=20261128e"></script>
+  <script src="./geometry.js?v=20261128a"></script>
+  <script src="./levels.js?v=20261128c"></script>
+  <script src="./game.js?v=20261128e"></script>
+</body>
+</html>

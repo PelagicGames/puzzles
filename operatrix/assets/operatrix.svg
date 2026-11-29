@@ -1,0 +1,8 @@
+<!-- Copyright (C) 2026 Pelagic Games -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <rect x="3" y="3" width="94" height="94" rx="20" fill="#12202c"/>
+  <path d="M14 50h72M50 14v72" stroke="#294354" stroke-width="3"/>
+  <rect x="27" y="27" width="46" height="46" rx="10" fill="#214a5c" stroke="#62d6bc" stroke-width="3"/>
+  <path d="M37 50h26M50 37v26" stroke="#e9f4f4" stroke-width="5" stroke-linecap="round"/>
+  <path d="m12 44 8 6-8 6m68-12 8 6-8 6" fill="none" stroke="#f4b65f" stroke-width="3"/>
+</svg>
